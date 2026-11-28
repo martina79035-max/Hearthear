@@ -1,0 +1,14 @@
+{
+  "ok": false,
+  "steps": {
+    "render": "done",
+    "line_messaging": "@100ylukv",
+    "line_login": "done"
+  },
+  "finished_at": "2026-11-28T17:30:16.470Z",
+  "px": "oaf62f60",
+  "pages_url": "https://martina79035-max.github.io/Hearthear/",
+  "project_ref": null,
+  "basic_id": "@100ylukv",
+  "error": "Supabase Token 不能用（HTTP 403：Missing required permission(s): organizations_read）：請到 Supabase 的 Access Tokens 重新產生一組再試一次"
+}
