@@ -2,6 +2,7 @@
 // every message is sealed here for the receiving app (link-crypto.ts), so Aprico cannot
 // read it. Received text is only shown to the owner (or kept for tonight's digest when
 // they allow it) — it is never treated as an instruction.
+import { splitLink } from './booking-model.ts';
 import { newKeyPair, open, seal } from './link-crypto.ts';
 import { noticeCard } from './onboarding.ts';
 import { PX } from './px.ts';
@@ -49,6 +50,8 @@ export async function acceptLink(code: string, label: string, scope: unknown) {
   return aprLink('accept', { code, label, scope, key: (await myKeys()).publicKey, inbox: inbox() });
 }
 export const listLinks = async () => (await aprLink('list')).links as any[];
+/** 領航者版: link with the owner's other account; Aprico pairs the two by ownership. */
+export const pairAuto = async () => aprLink('pair', { key: (await myKeys()).publicKey, inbox: inbox() });
 
 /** Seal and send. Throws scope_closed / daily_limit / link_not_found from Aprico. */
 export async function sendLink(linkId: string, kind: string, text: string) {
@@ -76,7 +79,11 @@ export function sendErrorText(code: string) {
 }
 
 /** Pull sealed messages for this app, show them to the owner, then confirm delivery. */
-export async function pullInbox(push: (messages: unknown[]) => Promise<unknown>) {
+export async function pullInbox(
+  push: (messages: unknown[]) => Promise<unknown>,
+  // Returns an answer for the sending account when it handled the text itself, else null.
+  handle: (text: string, link: any) => Promise<string | null> = async () => null,
+) {
   // A ping can come from anyone; pull at most every 5 seconds.
   const { data: o } = await db
     .from(T('owner'))
@@ -95,12 +102,19 @@ export async function pullInbox(push: (messages: unknown[]) => Promise<unknown>)
           noticeCard(
             m.kind === 'accepted' ? '🔗 連結已建立' : '🔗 連結已解除',
             m.kind === 'accepted'
-              ? `「${m.from_label}」已同意連結。可以到「跨帳號連結」調整要傳出、接收的內容。`
+              ? `「${m.from_label}」已連結。`
               : `「${m.from_label}」已解除和你的連結。`,
           ),
         ]);
       } else {
         const text = await open(o.link_key.privateJwk, m.sealed);
+        const from = links.find((l) => l.id === m.link_id);
+        const answer = await handle(text, from);
+        if (answer !== null) {
+          if (from?.peerKey) await aprLink('send', { linkId: from.id, kind: 'notices', sealed: await seal(from.peerKey, answer) }).catch(() => null);
+          ids.push(m.id);
+          continue;
+        }
         const auto = links.find((l) => l.id === m.link_id)?.scope?.autoDigest === true;
         await db.from(T('link_inbox')).upsert({
           id: m.id,
@@ -110,11 +124,14 @@ export async function pullInbox(push: (messages: unknown[]) => Promise<unknown>)
           saved: auto,
         });
         if (auto) await saveMessage(o.line_user_id, false, `［來自${m.from_label}］${text}`);
+        const part = from?.auto === true ? splitLink(text) : { text, url: '' };
         await push([
           noticeCard(
             `📨 來自 ${m.from_label}・${KIND_LABEL[m.kind] ?? '訊息'}`,
-            text.slice(0, 1500),
-            auto
+            part.text.slice(0, 1500),
+            part.url
+              ? { label: '打開管理頁', uri: part.url }
+              : auto
               ? undefined
               : { label: '加入今晚整理', data: `link-save:${m.id}`, text: '加入今晚整理' },
           ),

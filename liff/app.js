@@ -2,6 +2,7 @@
 import { SHAPES, paintCells } from './menu-shapes.js';
 import { confirmView, securityMessage, securitySection, withPin } from './security.js';
 import { voiceCard } from './voice.js';
+import { dailyCard } from './daily.js';
 
 const app = document.getElementById('app');
 const cfg = window.OAW;
@@ -228,28 +229,15 @@ function calendarCard() {
   );
 }
 
-// 更多設定. 秘書設定: only what the orb page does not cover — quota, cross-account links,
-// the PIN. 介面設定: changing the look belongs to the 領航者版 and is not open yet.
-async function settingsView(view) {
+// 更多設定: only what the orb page does not cover — quota, cross-account links, the PIN.
+// (The interface is designed on the 領航者版 outward account, in its 介面設計中心.)
+async function settingsView() {
   document.body.classList.add('brand');
-  const face = view === 'interface';
-  const data = face ? null : await call('settings', { view: 'secretary' });
-  const tab = (v, label) => h('a', { href: `?view=${v}`, class: (v === 'interface') === face ? 'on' : '' }, label);
+  const data = await call('settings', { view: 'secretary' });
   show(
     h('a', { class: 'back', href: '?view=orbs' }, '← 回我的 AI 秘書'),
     h('h1', {}, '更多設定'),
-    h('nav', { class: 'tabs' }, tab('secretary', '秘書設定'), tab('interface', '介面設定')),
-    ...(face
-      ? [
-          h(
-            'section',
-            { class: 'card' },
-            h('h3', {}, '🎨 介面設計'),
-            h('p', { class: 'muted' }, '自訂選單、配色與卡片樣式。'),
-            h('button', { class: 'btn', type: 'button', disabled: '' }, '高階領航者版 開通就可以使用'),
-          ),
-        ]
-      : [
+    ...[
           data.paid ? quotaBars(data) : h('span', { class: 'chip' }, `尚未訂閱・月費 ${data.fee}`),
           h(
             'section',
@@ -259,10 +247,11 @@ async function settingsView(view) {
             h('button', { class: 'btn', type: 'button', disabled: '' }, '開通中'),
           ),
           calendarCard(),
+          dailyCard(h, call, securityMessage),
           voiceCard(h, call, securityMessage),
           await versionCard(data),
           await securitySection(h, call),
-        ]),
+        ],
   );
 }
 
@@ -288,9 +277,19 @@ async function main() {
     if (!me.isOwner) return fail('只有這個帳號的管理者可以設定跨帳號連結。');
     return (await import('./links.js')).linksView(h, show, call);
   }
-  if (params.get('view') === 'orbs') {
+  if (['orbs', 'outward'].includes(params.get('view'))) {
     if (!me.isOwner) return fail('只有這個帳號的管理者可以設定 AI 秘書。');
+    // 領航者版 事業官方帳號: the owner manages the account here; the orbs live on the secretary.
+    if (me.outward || params.get('view') === 'outward') return (await import('./outward.js')).outwardView(h, show, call, me);
     return (await import('./orbs.js')).orbsView(h, show, call);
+  }
+  if (params.get('view') === 'broadcast') {
+    if (!me.isOwner) return fail('只有這個帳號的管理者可以群發。');
+    return (await import('./broadcast.js')).broadcastView(h, show, call);
+  }
+  if (params.get('view') === 'feed') {
+    if (!me.isOwner) return fail('只有這個帳號的管理者可以看這一頁。');
+    return (await import('./outward-orb.js')).feedView(h, show, call);
   }
   if (params.get('view') === 'show') {
     if (!me.isOwner) return fail('只有這個帳號的管理者可以打開這個頁面。');
@@ -328,10 +327,16 @@ async function main() {
     return (await import('./health.js')).healthView({ h, show, call }, params);
   if (['secretary', 'interface'].includes(params.get('view'))) {
     if (!me.isOwner) return fail('只有這個帳號的管理者可以進入設定。');
-    return settingsView(params.get('view'));
+    return settingsView();
   }
   const index = Number(params.get('cell'));
   const cell = params.has('cell') ? me.config.cells[index] : null;
+  // 格子功能 (事業官方帳號): this cell opens the booking form or 今日卜卦 instead of its content.
+  const feature = cell ? me.features?.[index] : '';
+  if (feature === 'booking') return (await import('./booking.js')).bookingView(h, show, call, me, profile);
+  if (feature === 'divine') return (await import('./divine.js')).divineView(h, show, call, false);
+  if (feature === 'games') return (await import('./games.js')).gamesView(h, show, me);
+  if (feature === 'scratch') return (await import('./scratch.js')).scratchView(h, show, call);
   if (cell?.content && cell.action === 'full')
     return show(h('h1', {}, cell.label), h('section', { class: 'card content' }, cell.content));
   show(h('h1', {}, me.config.oaName || '會員中心'), memberCard(me, profile), links(me.config));
